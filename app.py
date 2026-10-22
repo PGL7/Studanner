@@ -1,5 +1,6 @@
 
 import json
+from datetime import date
 from pathlib import Path
 
 import streamlit as st
@@ -46,6 +47,11 @@ st.header("Add a study task")
 with st.form("task_form", clear_on_submit=True):
     task_name = st.text_input("What do you need to study?")
     subject = st.text_input("Subject")
+    has_due_date = st.checkbox("Set a due date")
+    due_date = None
+    if has_due_date:
+        due_date = st.date_input("Due date", value=date.today())
+    priority = st.selectbox("Priority", ["Low", "Medium", "High"], index=1)
     estimated_hours = st.number_input(
         "Estimated study hours",
         min_value=0.5,
@@ -62,7 +68,9 @@ if submitted:
             "name": task_name.strip(),
             "subject": subject.strip(),
             "hours": estimated_hours,
-            "completed": False
+            "completed": False,
+            "due_date": due_date.isoformat() if due_date else None,
+            "priority": priority
         }
 
         st.session_state.tasks.append(new_task)
@@ -82,6 +90,13 @@ else:
             st.markdown(f"**{task['name']}**")
             st.caption(f"Subject: {task['subject']}")
             st.write(f"Estimated time: {task['hours']} hours")
+            st.write(f"Priority: {task.get('priority', 'Medium')}")
+
+            due_date = task.get("due_date")
+            if due_date:
+                st.write(f"Due date: {due_date}")
+            else:
+                st.write("Due date: Not set")
 
             completed = st.checkbox(
                 "Completed",

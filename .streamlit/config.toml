@@ -1,6 +1,8 @@
+# Tiempos Text is a paid font, so it is not included in this repository.
+# It is used when installed (full or Klim test version); otherwise Times New Roman is.
 # Set per theme so the app still follows the system light/dark setting.
 [theme.light]
-font = "'Times New Roman', Times, serif"
+font = "'Tiempos Text', 'Test Tiempos Text', 'Times New Roman', Times, serif"
 
 [theme.dark]
-font = "'Times New Roman', Times, serif"
+font = "'Tiempos Text', 'Test Tiempos Text', 'Times New Roman', Times, serif"

@@ -31,3 +31,7 @@ dist/
 .DS_Store
 Thumbs.db
 tasks.json
+
+# Licensed fonts, not for redistribution
+/Fonts/
+/tiempos-font-family.zip

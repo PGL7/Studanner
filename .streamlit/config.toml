@@ -1,0 +1,6 @@
+# Set per theme so the app still follows the system light/dark setting.
+[theme.light]
+font = "'Times New Roman', Times, serif"
+
+[theme.dark]
+font = "'Times New Roman', Times, serif"

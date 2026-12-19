@@ -1,5 +1,6 @@
 
 import json
+import re
 from datetime import date, timedelta
 from pathlib import Path
 from uuid import uuid4
@@ -7,8 +8,12 @@ from uuid import uuid4
 import streamlit as st
 
 DATA_FILE = Path("tasks.json")
-ICON_FILE = Path(__file__).parent / "assets" / "icon.png"
+ASSETS = Path(__file__).parent / "assets"
+ICON_FILE = ASSETS / "icon.png"
 PRIORITIES = ["Low", "Medium", "High"]
+DEADLINE_GROUPS = [
+    "Overdue", "Today", "Tomorrow", "Next 7 days", "Later", "No deadline"
+]
 
 
 def load_tasks():
@@ -69,39 +74,192 @@ def task_fields(task):
     }
 
 
-def sort_tasks(tasks, order):
-    """Return tasks in display order, with completed tasks last."""
-    def by_deadline(task):
-        return parse_due_date(task) or date.max
+def task_form(task, button_label):
+    """Show a task form and return its values once they are valid."""
+    with st.form(f"task_form_{task.get('id', 'new')}", border=False):
+        values = task_fields(task)
+        submitted = st.form_submit_button(
+            button_label, type="primary", width="stretch"
+        )
+    if submitted:
+        if values["name"] and values["subject"]:
+            return values
+        st.warning("Please enter both a task name and a subject.")
+    return None
 
-    def by_priority(task):
-        return -PRIORITIES.index(task_priority(task))
 
-    if order == "Deadline":
-        def key(task):
-            return by_deadline(task), by_priority(task)
-    elif order == "Priority":
-        def key(task):
-            return by_priority(task), by_deadline(task)
-    else:
-        return list(tasks)
-    return sorted(
-        tasks, key=lambda task: (task.get("completed", False), key(task))
-    )
+def save_and_rerun(message):
+    """Save the tasks, then redraw the page and show message."""
+    save_tasks(st.session_state.tasks)
+    st.session_state.message = message
+    st.rerun()
+
+
+@st.dialog("Add a study task", on_dismiss="rerun")
+def add_task():
+    values = task_form({}, "Add task")
+    if values:
+        st.session_state.tasks.append(
+            {"id": uuid4().hex, "completed": False, **values}
+        )
+        save_and_rerun("Task added")
 
 
 @st.dialog("Edit task", on_dismiss="rerun")
 def edit_task(task):
-    with st.form(f"edit_form_{task['id']}"):
-        values = task_fields(task)
-        saved = st.form_submit_button("Save changes", type="primary")
-    if saved:
-        if values["name"] and values["subject"]:
-            task.update(values)
-            save_tasks(st.session_state.tasks)
-            st.rerun()
-        else:
-            st.warning("Please enter both a task name and a subject.")
+    values = task_form(task, "Save changes")
+    if values:
+        task.update(values)
+        save_and_rerun("Changes saved")
+    if st.button(
+        "Delete task", icon=":material/delete:", type="tertiary"
+    ):
+        st.session_state.tasks.remove(task)
+        save_and_rerun("Task deleted")
+
+
+def plain(text):
+    """Escape Markdown so text the user typed is shown as written."""
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|~$:<>])", r"\\\1", text)
+
+
+def count(number, noun):
+    return f"{number:g} {noun}" if number == 1 else f"{number:g} {noun}s"
+
+
+def short_date(day):
+    text = f"{day.day} {day:%b}"
+    return text if day.year == today.year else f"{text} {day.year}"
+
+
+def deadline_group(task):
+    due_date = parse_due_date(task)
+    if due_date is None:
+        return "No deadline"
+    days = (due_date - today).days
+    if days < 0:
+        return "Overdue"
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "Tomorrow"
+    return "Next 7 days" if days < 7 else "Later"
+
+
+def group_tasks(tasks, group_by):
+    """Return (title, tasks) pairs, with the most urgent tasks first."""
+    tasks = sorted(
+        tasks,
+        key=lambda task: (
+            parse_due_date(task) or date.max,
+            -PRIORITIES.index(task_priority(task))
+        )
+    )
+    if group_by == "Priority":
+        titles = PRIORITIES[::-1]
+        title_of = task_priority
+    elif group_by == "Subject":
+        def title_of(task):
+            return task.get("subject") or "No subject"
+
+        titles = sorted({title_of(task) for task in tasks}, key=str.lower)
+    else:
+        titles = DEADLINE_GROUPS
+        title_of = deadline_group
+    groups = [
+        (title, [task for task in tasks if title_of(task) == title])
+        for title in titles
+    ]
+    return [(title, members) for title, members in groups if members]
+
+
+def task_details(task, group_by=None):
+    """Describe a task in one line, leaving out what its group already says."""
+    def quiet(text):
+        return f":gray[{text}]"
+
+    details = []
+    due_date = parse_due_date(task)
+    group = deadline_group(task)
+    if task.get("completed", False):
+        pass
+    elif group == "Overdue":
+        details.append(f":red[Was due {short_date(due_date)}]")
+    elif group in ("Today", "Tomorrow"):
+        if group_by != "Deadline":
+            details.append(quiet(f"Due {group.lower()}"))
+    elif group == "Next 7 days":
+        details.append(quiet(f"{due_date:%A}"))
+    elif group == "Later":
+        details.append(quiet(short_date(due_date)))
+    if group_by != "Subject" and task.get("subject"):
+        details.append(quiet(plain(task["subject"])))
+    details.append(quiet(f"{task.get('hours', 0) or 0:g} h"))
+    priority = task_priority(task)
+    if group_by != "Priority" and not task.get("completed", False):
+        if priority == "High":
+            details.append(":orange[High priority]")
+        elif priority == "Low":
+            details.append(quiet("Low priority"))
+    separator = f" {quiet('·')} "
+    return f":small[{separator.join(details)}]"
+
+
+def task_row(task, group_by=None):
+    done = task.get("completed", False)
+    name = plain(task.get("name") or "Untitled task")
+    with st.container(
+        horizontal=True, vertical_alignment="center", gap="small"
+    ):
+        completed = st.checkbox(
+            f"Mark {name} as completed",
+            value=done,
+            key=f"completed_{task['id']}",
+            label_visibility="collapsed"
+        )
+        # The details sit on the right, or below the name on narrow screens.
+        with st.container(
+            horizontal=True,
+            horizontal_alignment="distribute",
+            vertical_alignment="center",
+            gap="xxsmall"
+        ):
+            if st.button(
+                f"~~{name}~~" if done else name,
+                key=f"edit_{task['id']}",
+                type="tertiary",
+                help="Edit or delete"
+            ):
+                edit_task(task)
+            st.markdown(task_details(task, group_by), width="content")
+    if completed != done:
+        task["completed"] = completed
+        save_and_rerun("Task completed" if completed else "Task reopened")
+
+
+def week_strip(tasks):
+    """Show the next 7 days with the study hours due on each."""
+    with st.container(border=True, horizontal=True, wrap=False, gap=None):
+        for offset in range(7):
+            day = today + timedelta(days=offset)
+            hours = sum(
+                task.get("hours", 0) or 0
+                for task in tasks
+                if parse_due_date(task) == day
+            )
+            number = f"**{day.day}**"
+            with st.container(gap=None):
+                st.caption(f"{day:%a}", text_alignment="center")
+                st.markdown(
+                    f":primary[{number}]" if offset == 0 else number,
+                    text_alignment="center"
+                )
+                st.markdown(
+                    f":small[:primary[{hours:g} h]]"
+                    if hours
+                    else ":small[:gray[–]]",
+                    text_alignment="center"
+                )
 
 
 if "tasks" not in st.session_state:
@@ -113,141 +271,85 @@ st.set_page_config(
     layout="centered"
 )
 
-with st.container(horizontal=True, vertical_alignment="center"):
-    st.image(str(ICON_FILE), width=110, alt="Studanner logo")
-    with st.container():
-        st.title("Studanner")
-        st.subheader("Your personal study planner")
-
-st.write(
-    "Organize your university tasks, "
-    "track your progress, and plan your study time."
-)
-
-st.divider()
-st.header("Study dashboard")
-
 tasks = st.session_state.tasks
 today = date.today()
+to_do = [task for task in tasks if not task.get("completed", False)]
 completed_tasks = [task for task in tasks if task.get("completed", False)]
-incomplete_tasks = [task for task in tasks if not task.get("completed", False)]
+overdue = [task for task in to_do if deadline_group(task) == "Overdue"]
+remaining_hours = sum(task.get("hours", 0) or 0 for task in to_do)
 
-overdue_tasks = []
-upcoming_tasks = []
-for task in incomplete_tasks:
-    due_date = parse_due_date(task)
-    if due_date is None:
-        continue
-    if due_date < today:
-        overdue_tasks.append((due_date, task))
-    elif due_date <= today + timedelta(days=7):
-        upcoming_tasks.append((due_date, task))
+with st.container(
+    horizontal=True,
+    horizontal_alignment="distribute",
+    vertical_alignment="center"
+):
+    with st.container(
+        horizontal=True,
+        vertical_alignment="center",
+        width="content",
+        gap="small"
+    ):
+        mode = "dark" if st.context.theme.type == "dark" else "light"
+        st.image(str(ICON_FILE), width=40, alt="")
+        st.image(
+            str(ASSETS / f"wordmark-{mode}.png"), width=136, alt="Studanner"
+        )
+    if st.button("Add task", icon=":material/add:", type="primary"):
+        add_task()
 
-remaining_hours = sum(
-    task.get("hours", 0) or 0 for task in incomplete_tasks
-)
-completion_rate = len(completed_tasks) / len(tasks) if tasks else 0
-
-with st.container(horizontal=True):
-    st.metric("Total tasks", len(tasks), border=True)
-    st.metric("Completed", len(completed_tasks), border=True)
-    st.metric(
-        "Overdue / due in 7 days",
-        f"{len(overdue_tasks)} / {len(upcoming_tasks)}",
-        border=True,
-    )
-    st.metric("Study hours remaining", f"{remaining_hours:g} h", border=True)
-    st.metric("Overall progress", f"{completion_rate:.0%}", border=True)
-
-deadline_column, progress_column = st.columns(2)
-with deadline_column:
-    with st.container(border=True):
-        st.subheader("Deadlines")
-        if overdue_tasks:
-            st.warning(f"{len(overdue_tasks)} overdue task(s)")
-            for due_date, task in sorted(overdue_tasks, key=lambda item: item[0]):
-                st.write(
-                    f"**{task.get('name', 'Untitled task')}** — {due_date.isoformat()}"
-                )
-        if upcoming_tasks:
-            st.caption("Due within the next 7 days")
-            for due_date, task in sorted(upcoming_tasks, key=lambda item: item[0]):
-                st.write(
-                    f"**{task.get('name', 'Untitled task')}** — {due_date.isoformat()}"
-                )
-        if not overdue_tasks and not upcoming_tasks:
-            st.write("No overdue or upcoming deadlines.")
-
-with progress_column:
-    with st.container(border=True):
-        st.subheader("Completion")
-        st.write(f"{len(completed_tasks)} of {len(tasks)} tasks completed")
-        if tasks:
-            st.progress(completion_rate)
-        else:
-            st.caption("Add a task to start tracking your progress.")
-
-st.divider()
-st.header("Add a study task")
-
-with st.form("task_form", clear_on_submit=True):
-    values = task_fields({})
-    submitted = st.form_submit_button("Add task")
-
-if submitted:
-    if values["name"] and values["subject"]:
-        new_task = {"id": uuid4().hex, "completed": False, **values}
-        st.session_state.tasks.append(new_task)
-        save_tasks(st.session_state.tasks)
-        # Rerun so the dashboard above includes the new task.
-        st.session_state.task_saved = True
-        st.rerun()
+st.space("small")
+with st.container(gap=None):
+    date_line = f":gray[{today:%A}, {today.day} {today:%B}]"
+    if "message" in st.session_state:
+        date_line += (
+            " :gray[·] :primary[:material/check: "
+            f"{st.session_state.pop('message')}]"
+        )
+    st.markdown(f":small[{date_line}]")
+    if to_do:
+        headline = (
+            f"{count(len(to_do), 'task')}, "
+            f"{count(remaining_hours, 'hour')} to go"
+        )
+    elif tasks:
+        headline = "All done. Enjoy the break."
     else:
-        st.warning("Please enter both a task name and a subject.")
+        headline = "What are you studying first?"
+    st.title(headline, anchor=False)
+    if tasks:
+        summary = f"{len(completed_tasks)} of {len(tasks)} completed"
+        if overdue:
+            summary = f":red[{len(overdue)} overdue] :gray[· {summary}]"
+        else:
+            summary = f":gray[{summary}]"
+        st.markdown(f":small[{summary}]")
+    else:
+        st.caption("Add a task to see your deadlines and study hours here.")
 
-if st.session_state.pop("task_saved", False):
-    st.success("Task saved successfully!")
+if to_do:
+    week_strip(to_do)
+    with st.container(
+        horizontal=True,
+        horizontal_alignment="distribute",
+        vertical_alignment="center"
+    ):
+        group_by = st.segmented_control(
+            "Group tasks",
+            ["Deadline", "Priority", "Subject"],
+            default="Deadline",
+            required=True,
+            format_func=lambda option: f"By {option.lower()}",
+            key="group_by",
+            label_visibility="collapsed"
+        )
+        st.caption("Select a task to edit it", width="content")
+    for title, members in group_tasks(to_do, group_by):
+        with st.container(gap="xsmall"):
+            st.subheader(plain(title), anchor=False)
+            for task in members:
+                task_row(task, group_by)
 
-st.divider()
-st.header("Your study tasks")
-
-if not st.session_state.tasks:
-    st.info("No tasks yet. Add your first study task above.")
-else:
-    order = st.segmented_control(
-        "Sort by",
-        ["Deadline", "Priority", "Date added"],
-        default="Deadline",
-        required=True
-    )
-    for task in sort_tasks(st.session_state.tasks, order):
-        with st.container(border=True):
-            st.markdown(f"**{task['name']}**")
-            st.caption(f"Subject: {task['subject']}")
-            st.write(f"Estimated time: {task['hours']} hours")
-            st.write(f"Priority: {task_priority(task)}")
-
-            due_date = task.get("due_date")
-            if due_date:
-                st.write(f"Due date: {due_date}")
-            else:
-                st.write("Due date: Not set")
-
-            completed = st.checkbox(
-                "Completed",
-                value=task.get("completed", False),
-                key=f"completed_{task['id']}"
-            )
-
-            if completed != task.get("completed", False):
-                task["completed"] = completed
-                save_tasks(st.session_state.tasks)
-                st.rerun()
-
-            with st.container(horizontal=True):
-                if st.button("Edit task", key=f"edit_{task['id']}"):
-                    edit_task(task)
-                if st.button("Delete task", key=f"delete_{task['id']}"):
-                    st.session_state.tasks.remove(task)
-                    save_tasks(st.session_state.tasks)
-                    st.rerun()
+if completed_tasks:
+    with st.expander(f"Completed ({len(completed_tasks)})"):
+        for task in completed_tasks:
+            task_row(task)

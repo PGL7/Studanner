@@ -1,8 +1,25 @@
-# Tiempos Text is a paid font, so it is not included in this repository.
-# It is used when installed (full or Klim test version); otherwise Times New Roman is.
-# Set per theme so the app still follows the system light/dark setting.
+[client]
+toolbarMode = "viewer"
+
+[theme]
+# Source Serif, a free font that comes with Streamlit.
+font = "serif"
+baseRadius = "0.75rem"
+headingFontSizes = ["2.5rem", "1.25rem", "1.125rem"]
+headingFontWeights = [600, 600, 600]
+paddingTop = "1rem"
+
+# Colors come from the logo. Both modes are set so the app follows the system setting.
 [theme.light]
-font = "'Tiempos Text', 'Test Tiempos Text', 'Times New Roman', Times, serif"
+primaryColor = "#5b4bdb"
+backgroundColor = "#fcfbff"
+secondaryBackgroundColor = "#f0eefb"
+textColor = "#1b1d3a"
+borderColor = "#e4e1f5"
 
 [theme.dark]
-font = "'Tiempos Text', 'Test Tiempos Text', 'Times New Roman', Times, serif"
+primaryColor = "#7565f2"
+backgroundColor = "#070b1f"
+secondaryBackgroundColor = "#141a36"
+textColor = "#eef0fb"
+borderColor = "#222949"

@@ -8,8 +8,8 @@ Studanner is a smart study planner that helps university students organize acade
 
 - Add, edit, complete and delete study tasks
 - Set a subject, priority, estimated hours and optional due date for each task
-- Sort tasks by deadline, priority or date added
-- See overdue and upcoming deadlines, study hours remaining and overall progress
+- Group tasks by deadline, priority or subject
+- See what is overdue, the study hours due over the next 7 days and your progress
 
 Planned: a study scheduler that spreads the remaining hours across the days before each deadline.
 

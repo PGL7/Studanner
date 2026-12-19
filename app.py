@@ -7,6 +7,8 @@ from uuid import uuid4
 import streamlit as st
 
 DATA_FILE = Path("tasks.json")
+ICON_FILE = Path(__file__).parent / "assets" / "icon.png"
+PRIORITIES = ["Low", "Medium", "High"]
 
 
 def load_tasks():
@@ -29,17 +31,93 @@ def save_tasks(tasks):
     )
 
 
+def parse_due_date(task):
+    try:
+        return date.fromisoformat(task.get("due_date"))
+    except (TypeError, ValueError):
+        return None
+
+
+def task_priority(task):
+    priority = task.get("priority")
+    return priority if priority in PRIORITIES else "Medium"
+
+
+def task_fields(task):
+    """Show the task inputs, filled in from task, and return their values."""
+    name = st.text_input(
+        "What do you need to study?", value=task.get("name", "")
+    )
+    subject = st.text_input("Subject", value=task.get("subject", ""))
+    due_date = st.date_input("Due date (optional)", value=parse_due_date(task))
+    priority = st.selectbox(
+        "Priority", PRIORITIES, index=PRIORITIES.index(task_priority(task))
+    )
+    hours = st.number_input(
+        "Estimated study hours",
+        min_value=0.5,
+        max_value=100.0,
+        value=float(task.get("hours", 2.0)),
+        step=0.5
+    )
+    return {
+        "name": name.strip(),
+        "subject": subject.strip(),
+        "hours": hours,
+        "due_date": due_date.isoformat() if due_date else None,
+        "priority": priority
+    }
+
+
+def sort_tasks(tasks, order):
+    """Return tasks in display order, with completed tasks last."""
+    def by_deadline(task):
+        return parse_due_date(task) or date.max
+
+    def by_priority(task):
+        return -PRIORITIES.index(task_priority(task))
+
+    if order == "Deadline":
+        def key(task):
+            return by_deadline(task), by_priority(task)
+    elif order == "Priority":
+        def key(task):
+            return by_priority(task), by_deadline(task)
+    else:
+        return list(tasks)
+    return sorted(
+        tasks, key=lambda task: (task.get("completed", False), key(task))
+    )
+
+
+@st.dialog("Edit task", on_dismiss="rerun")
+def edit_task(task):
+    with st.form(f"edit_form_{task['id']}"):
+        values = task_fields(task)
+        saved = st.form_submit_button("Save changes", type="primary")
+    if saved:
+        if values["name"] and values["subject"]:
+            task.update(values)
+            save_tasks(st.session_state.tasks)
+            st.rerun()
+        else:
+            st.warning("Please enter both a task name and a subject.")
+
+
 if "tasks" not in st.session_state:
     st.session_state.tasks = load_tasks()
 
 st.set_page_config(
     page_title="Studanner",
-    page_icon="📚",
+    page_icon=str(ICON_FILE),
     layout="centered"
 )
 
-st.title("Studanner")
-st.subheader("Your personal study planner")
+with st.container(horizontal=True, vertical_alignment="center"):
+    st.image(str(ICON_FILE), width=110, alt="Studanner logo")
+    with st.container():
+        st.title("Studanner")
+        st.subheader("Your personal study planner")
 
 st.write(
     "Organize your university tasks, "
@@ -57,12 +135,8 @@ incomplete_tasks = [task for task in tasks if not task.get("completed", False)]
 overdue_tasks = []
 upcoming_tasks = []
 for task in incomplete_tasks:
-    due_date_value = task.get("due_date")
-    if not due_date_value:
-        continue
-    try:
-        due_date = date.fromisoformat(due_date_value)
-    except (TypeError, ValueError):
+    due_date = parse_due_date(task)
+    if due_date is None:
         continue
     if due_date < today:
         overdue_tasks.append((due_date, task))
@@ -117,32 +191,12 @@ st.divider()
 st.header("Add a study task")
 
 with st.form("task_form", clear_on_submit=True):
-    task_name = st.text_input("What do you need to study?")
-    subject = st.text_input("Subject")
-    due_date = st.date_input("Due date (optional)", value=None)
-    priority = st.selectbox("Priority", ["Low", "Medium", "High"], index=1)
-    estimated_hours = st.number_input(
-        "Estimated study hours",
-        min_value=0.5,
-        max_value=100.0,
-        value=2.0,
-        step=0.5
-    )
-
+    values = task_fields({})
     submitted = st.form_submit_button("Add task")
 
 if submitted:
-    if task_name.strip() and subject.strip():
-        new_task = {
-            "id": uuid4().hex,
-            "name": task_name.strip(),
-            "subject": subject.strip(),
-            "hours": estimated_hours,
-            "completed": False,
-            "due_date": due_date.isoformat() if due_date else None,
-            "priority": priority
-        }
-
+    if values["name"] and values["subject"]:
+        new_task = {"id": uuid4().hex, "completed": False, **values}
         st.session_state.tasks.append(new_task)
         save_tasks(st.session_state.tasks)
         # Rerun so the dashboard above includes the new task.
@@ -160,12 +214,18 @@ st.header("Your study tasks")
 if not st.session_state.tasks:
     st.info("No tasks yet. Add your first study task above.")
 else:
-    for i, task in enumerate(st.session_state.tasks):
+    order = st.segmented_control(
+        "Sort by",
+        ["Deadline", "Priority", "Date added"],
+        default="Deadline",
+        required=True
+    )
+    for task in sort_tasks(st.session_state.tasks, order):
         with st.container(border=True):
             st.markdown(f"**{task['name']}**")
             st.caption(f"Subject: {task['subject']}")
             st.write(f"Estimated time: {task['hours']} hours")
-            st.write(f"Priority: {task.get('priority', 'Medium')}")
+            st.write(f"Priority: {task_priority(task)}")
 
             due_date = task.get("due_date")
             if due_date:
@@ -184,7 +244,10 @@ else:
                 save_tasks(st.session_state.tasks)
                 st.rerun()
 
-            if st.button("Delete task", key=f"delete_{task['id']}"):
-                st.session_state.tasks.pop(i)
-                save_tasks(st.session_state.tasks)
-                st.rerun()
+            with st.container(horizontal=True):
+                if st.button("Edit task", key=f"edit_{task['id']}"):
+                    edit_task(task)
+                if st.button("Delete task", key=f"delete_{task['id']}"):
+                    st.session_state.tasks.remove(task)
+                    save_tasks(st.session_state.tasks)
+                    st.rerun()
